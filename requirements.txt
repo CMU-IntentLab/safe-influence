@@ -1,0 +1,8 @@
+# Versions used for the paper (with Python 3.8) are in the comments
+cloudpickle  # 3.0.0
+gymnasium    # 0.29.1
+numpy        # 1.24.4
+omegaconf    # 2.3.0
+torch>=2.0   # 2.4.0
+tqdm         # 4.66.5
+wandb        # 0.17.7

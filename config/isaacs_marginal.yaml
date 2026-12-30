@@ -1,0 +1,179 @@
+# Marginal-RA: joint training
+environment:
+  seed: 0
+  horizon: 150
+  mode: "reach-avoid" # can be "reach-avoid" or "safety"
+  manipulator1:
+    masses: [1.0, 1.0]
+    lengths: [1.0, 1.0]
+    dt: 0.05
+    base_x: [-1.0, -1.0] # base set so manipulators can't collide with other's base (this would cause any state to be inevitably unsafe from robot's perspective)
+    u_max: [20.0, 20.0]
+    u_min: [-20.0, -20.0]
+    ee_goal: [0.0, 0.0]
+  manipulator2:
+    masses: [1.0, 1.0]
+    lengths: [1.0, 1.0]
+    dt: 0.05
+    base_x: [1.0, 1.0]
+    u_max: [10.0, 10.0]
+    u_min: [-10.0, -10.0]
+    ee_goal: [0.0, 0.0]
+  goals:
+    - [-0.8, 0.8]
+    - [0.8, -0.8]
+    - [0.0, 0.5]
+    - [0.5, -0.1]
+  goal_classes: [1, 0, 0, 1]
+  predictor:
+    device: cpu
+    use_inference_hypothesis: true # if true, do belief-game-style disturbance bound clipping
+    restrict_mode: "maximal" # "maximal" or "none"
+    arch:
+      predictor: "GoalConditionedGMM"
+      n_features: 16 # number of features per timestep
+      n_components: 5 # how many mixture components to use (# of modes)
+      hist_len: 10 # how many past states to consider
+      pred_len: 10 # how many future states to predict
+      out_dim: 20 # dimension of mean vector per component
+      mlp:
+        out_dim: 16
+        hidden_dims:
+          - 256
+          - 256
+    pretrained_path: experiments/predictor/marginal/model/predictor_final.pt
+    stats_file: data/interactions_stats.pt
+  agent:
+    agent_id: ego
+    ctrl:
+      action_dim: 2
+      action_range:
+        [ [-20.0, 20.0],
+          [-20.0, 20.0]]
+    dstb:
+      action_dim: 2
+      action_range:
+        [ [-10.0, 10.0],
+          [-10.0, 10.0]]
+
+solver:
+  device: cuda:0
+  num_envs: 16
+  max_steps: 6000000
+  memory_capacity: 50000
+  min_steps_b4_exploit: 0
+  min_steps_b4_opt: 50000
+  opt_freq: 2000
+  update_per_opt: 200
+  max_model: 50
+  batch_size: 128
+  warmup_action_range:
+    ctrl:
+      - [-20.0, 20.0]
+      - [-20.0, 20.0]
+    dstb:
+      - [-10.0, 10.0]
+      - [-10.0, 10.0]
+  history_weight: 0.0
+  dstb_sample_type: strongest
+  ctrl_opt_freq: 5
+  check_opt_freq: 25
+  num_eval_traj: 400
+  eval_timeout: 151
+  rollout_end_criterion: failure
+  save_top_k:
+    ctrl: 10
+    dstb: 10
+  venv_device: cpu
+  use_wandb: false
+  project_name: safe_influence_isaacs
+  name: marginal
+  out_folder: experiments/isaacs/marginal
+
+arch:
+  actor_0:
+    mlp_dim:
+      - 256
+      - 256
+      - 256
+    activation: Tanh
+    append_dim: 0
+    latent_dim: 0
+    obs_dim: 39 # 12 (state obs) + 3*n_goals (goal obs) + 2*n_components (GMM mean obs) + n_components (GMM prob obs)
+    action_dim: 2
+    action_range:
+      [ [-20.0, 20.0],
+        [-20.0, 20.0]]
+    pretrained_path: experiments/pretrain_ctrl/marginal/model/ctrl/ctrl-4000016.pth
+  actor_1:
+    mlp_dim:
+      - 256
+      - 256
+      - 256
+    activation: Tanh
+    append_dim: 0
+    latent_dim: 0
+    obs_dim: 39 # 12 (state obs) + 3*n_goals (goal obs) + 2*n_components (GMM mean obs) + n_components (GMM prob obs)
+    action_dim: 2
+    action_range:
+      [ [-10.0, 10.0],
+        [-10.0, 10.0]]
+    pretrained_path: experiments/pretrain_dstb/marginal/model/dstb/dstb-4000016.pth
+  critic_0:
+    mlp_dim:
+      - 128
+      - 128
+      - 128
+    activation: Tanh
+    append_dim: 0
+    latent_dim: 0
+    obs_dim: 39 # 12 (state obs) + 3*n_goals (goal obs) + 2*n_components (GMM mean obs) + n_components (GMM prob obs)
+    action_dim: 4
+    pretrained_path: experiments/pretrain_dstb/marginal/model/central/central-4000016.pth
+
+train:
+  device: ${solver.device}
+  num_actors: 2
+  num_critics: 1
+  critic_0:
+    net_name: central
+    lr: 0.0001
+    lr_schedule: false
+    gamma: 0.999
+    gamma_schedule: false
+    tau: 0.005
+    eval: false
+    mode: reach-avoid
+    terminal_type: max
+    device: ${solver.device}
+    opt_type: AdamW
+    action_src: [ctrl, dstb]
+    update_target_period: 2
+  actor_0:
+    net_name: ctrl
+    actor_type: min
+    device: ${solver.device}
+    eval: false
+    learn_alpha: true
+    lr: 0.0001
+    lr_al: 0.00001
+    lr_schedule: false
+    lr_al_schedule: false
+    alpha: 0.005
+    pg_target: central
+    opt_type: AdamW
+    update_period: 2
+  actor_1:
+    net_name: dstb
+    actor_type: max
+    device: ${solver.device}
+    eval: false
+    learn_alpha: true
+    lr: 0.0003
+    lr_al: 0.00001
+    lr_schedule: false
+    lr_al_schedule: false
+    alpha: 0.005
+    pg_target: central
+    opt_type: AdamW
+    update_period: 2
